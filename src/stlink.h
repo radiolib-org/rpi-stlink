@@ -2,8 +2,8 @@
  * rpi-stlink — ST-Link V2 command processor.
  *
  * Speaks the ST-Link V2 API (api-v2, firmware V2J28) used by OpenOCD's
- * stlink driver. The same command handler backs both the USB gadget
- * (usb.c) and the TCP server (tcp.c) front ends.
+ * stlink driver. The command handler is fronted by the TCP server
+ * (tcp.c), which speaks OpenOCD's `st-link backend tcp` protocol.
  *
  * Only the "minimal-features" command subset is implemented — everything
  * OpenOCD's dapdirect transport needs:

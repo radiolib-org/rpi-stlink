@@ -356,6 +356,7 @@ int tcp_server_run(int port)
 
 	printf("rpi-stlink: listening on 127.0.0.1:%d (st-link backend tcp)\n",
 	       port);
+	fflush(stdout);
 
 	for (;;) {
 		fd = accept(srv, NULL, NULL);

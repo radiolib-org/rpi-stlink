@@ -13,7 +13,6 @@ add_executable(rpi-stlink
 	src/swd.c
 	src/stlink.c
 	src/tcp.c
-	src/usb.c
 )
 
 target_link_libraries(rpi-stlink lgpio pthread)
