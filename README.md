@@ -16,6 +16,7 @@ The SWD link is bit-banged over GPIO using [lgpio](https://github.com/joan2937/l
 * `build` - build output, gitignored
 * `src` - source files
 * `scripts` - build scripts
+* `example` - OpenOCD config + demo script for the WioE5 card
 
 ## Usage
 
@@ -28,9 +29,17 @@ Defaults: port `7184`, pins `24 25 18` — matching the RadioHAT WioE5 card (SWD
 Point OpenOCD at it:
 
     adapter driver st-link
+    st-link vid_pid 0x0483 0x3748
     st-link backend tcp
     transport select swd
     source [find target/stm32wlx.cfg]
+
+A ready-made config for the WioE5 card lives in `example/openocd.cfg`; the
+helper script `example/read-stm32wl.sh` runs it and reads the CPUID, the
+DBGMCU device ID, the flash vector table and SRAM:
+
+    ./build/rpi-stlink            # in one terminal
+    ./example/read-stm32wl.sh     # in another
 
 Set `RPI_STLINK_TRACE=1` in the environment for verbose per-transaction logging.
 
