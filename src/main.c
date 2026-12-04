@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 
 #define DEFAULT_SWDI 24
 #define DEFAULT_SWCLK 25
@@ -37,6 +38,10 @@ int main(int argc, char **argv)
 	int port = DEFAULT_TCP_PORT;
 	int swdio = DEFAULT_SWDI, swclk = DEFAULT_SWCLK, rst = DEFAULT_RST;
 	int pos = 1;
+
+	/* A client disconnecting must never kill the server: writes to a closed
+	 * socket would otherwise raise SIGPIPE (default action: terminate). */
+	signal(SIGPIPE, SIG_IGN);
 
 	if (argc > pos && strcmp(argv[pos], "-h") == 0) {
 		usage(argv[0]);

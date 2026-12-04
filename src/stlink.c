@@ -100,7 +100,6 @@ static uint8_t err_ok_or(uint32_t r)
 #define AP_REG_CSW     0x00
 #define AP_REG_TAR     0x04
 #define AP_REG_DRW     0x0C
-#define DP_RDBUFF      0x0C
 #define AP_REG_IDR     0xFC
 
 /* IDR class field bits [16:13]; 8 = memory-access AP (ADIv5). */
@@ -154,14 +153,12 @@ static int find_mem_ap(void)
 /* Read `len` bytes from target memory at `addr` via AP `apsel`.
  * Returns 0 on success; data is written to `buf` (caller-sized).
  *
- * DRW reads are posted: the data phase of the read transaction carries the
- * result of the PREVIOUS AP transaction, and this word's value lands in the
- * DP RDBUFF register once the bus access completes. So each word is fetched
- * with read-then-flush: issue the DRW read, then read DP RDBUFF to obtain
- * its result (the sequence real ST-Link firmware uses; ARM IHI0031 /
- * forum answer ka16363). The RDBUFF read follows an AP *read*, never an in-
- * flight AP write (swd_ap_write settles writes via its posted-write barrier),
- * so it cannot trigger the read-RDBUFF-while-writing hang. */
+ * Each word is fetched with a DRW read; swd_ap_read flushes the posted
+ * result through a DP RDBUFF read, so `v` holds the completed word (the
+ * sequence real ST-Link firmware uses; ARM IHI0031 / forum answer ka16363).
+ * The RDBUFF read follows an AP *read*, never an in-flight AP write
+ * (swd_ap_write settles writes via its posted-write barrier), so it cannot
+ * trigger the read-RDBUFF-while-writing hang. */
 static int mem_ap_read(uint8_t apsel, uint32_t csw, uint32_t addr,
 		       uint16_t len, uint8_t *buf)
 {
@@ -179,11 +176,7 @@ static int mem_ap_read(uint8_t apsel, uint32_t csw, uint32_t addr,
 		return -1;
 
 	for (uint16_t off = 0; off < len; off += 4) {
-		/* issue the (posted) DRW read, then flush its result */
 		r = swd_ap_read(apsel, AP_REG_DRW, &v);
-		if (r)
-			return -1;
-		r = swd_dp_read(DP_RDBUFF, &v);
 		if (r)
 			return -1;
 
@@ -296,24 +289,13 @@ static int debug_command(const uint8_t *cmd, uint8_t *resp)
 		if (port == DAP_PORT_DP) {
 			r = swd_dp_read(addr & 0xff, &v);
 		} else {
+			/* swd_ap_read returns the COMPLETED value: all AP
+			 * reads are posted, and the helper flushes the result
+			 * through a DP RDBUFF read before returning — what
+			 * real ST-Link firmware does internally, so dapdirect
+			 * mode sees finished values in the READ_DAP_REG
+			 * response (IDR, CFG, CSW, TAR, DRW, BD0-3 alike). */
 			r = swd_ap_read((uint8_t)port, addr & 0xff, &v);
-			/* AP bus reads (DRW, BD0-3) are posted: the data
-			 * phase of the read transaction carries the result
-			 * of the PREVIOUS AP transaction, and this word's
-			 * value lands in DP RDBUFF once the bus access
-			 * completes. Real ST-Link firmware flushes with a
-			 * RDBUFF read before returning; dapdirect mode
-			 * expects READ_DAP_REG to report the completed
-			 * value, so do the same. (Immediate registers —
-			 * IDR/CFG/CSW/TAR — return their value in the data
-			 * phase directly and need no flush.) */
-			if (r == 0 && (addr == AP_REG_DRW ||
-				       (addr >= 0x10 && addr <= 0x1C))) {
-				uint32_t f = 0;
-
-				if (swd_dp_read(DP_RDBUFF, &f) == 0)
-					v = f;
-			}
 		}
 
 		resp[0] = err_ok_or(r);

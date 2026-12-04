@@ -56,7 +56,7 @@ static int write_all(int fd, const void *buf, size_t len)
 	const uint8_t *p = buf;
 
 	while (len) {
-		ssize_t n = send(fd, p, len, 0);
+		ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
 
 		if (n <= 0) {
 			if (n < 0 && (errno == EINTR))

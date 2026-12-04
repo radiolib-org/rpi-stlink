@@ -132,6 +132,8 @@ static void jtag_to_swd(void)
 /* ------------------------------------------------------------------ */
 /* One complete SWD transaction (fixed-length frame, never truncated).
  * Returns ACK (ACK_OK/ACK_WAIT/ACK_FAULT) or 0 on an unparseable ACK. */
+static int swd_trace;  /* cached RPI_STLINK_TRACE */
+
 static int swd_once(int is_ap, int is_read, uint8_t addr4, uint32_t wdata,
                     uint32_t *rdata, int *perr)
 {
@@ -146,10 +148,11 @@ static int swd_once(int is_ap, int is_read, uint8_t addr4, uint32_t wdata,
         bit_out((cmd >> i) & 1);
     /* line is now released (last request bit is PARK=1 -> HiZ) */
 
+    int ack;
     if (is_read) {
         bit_in();                      /* TRN */
         int b0 = bit_in(), b1 = bit_in(), b2 = bit_in();
-        int ack = b0 | (b1 << 1) | (b2 << 2);
+        ack = b0 | (b1 << 1) | (b2 << 2);
         uint32_t v = 0;
         for (int i = 0; i < 32; i++)   /* data phase (always clocked) */
             if (bit_in()) v |= (1U << i);
@@ -157,26 +160,39 @@ static int swd_once(int is_ap, int is_read, uint8_t addr4, uint32_t wdata,
         bit_in();                       /* trailing TRN */
         if (ack == ACK_OK && perr && p != parity_of(v)) *perr = 1;
         if (rdata) *rdata = v;
+        if (swd_trace)
+            fprintf(stderr, "swd: [rd ap=%d a=%02x] ack=%d v=%08x perr=%d\n",
+                    is_ap, addr4, ack, v, perr ? *perr : 0);
         return ack;
     } else {
         bit_in();                      /* TRN */
         int b0 = bit_in(), b1 = bit_in(), b2 = bit_in();
-        int ack = b0 | (b1 << 1) | (b2 << 2);
+        ack = b0 | (b1 << 1) | (b2 << 2);
         bit_trn();                     /* released turnaround */
         for (int i = 0; i < 32; i++)   /* data phase (always driven) */
             bit_out((wdata >> i) & 1);
         bit_out(parity_of(wdata));
         io_write(1);                   /* release line for idle */
+        if (swd_trace)
+            fprintf(stderr, "swd: [wr ap=%d a=%02x w=%08x] ack=%d\n",
+                    is_ap, addr4, wdata, ack);
         return ack;
     }
 }
 
-/* Transaction with retry.
- *  - WAIT: target busy (a posted write is still in flight). Per OpenOCD's
- *    bitbang driver we clear sticky errors via ABORT (which also gives the
- *    bus a complete idle transaction) and retry.
- *  - FAULT: clear sticky errors via ABORT, then retry.
- *  - Junk ACK (0/7): the line desynced — line-reset to recover.
+/* Transaction with retry, following the ADIv5 error-recovery rules
+ * (IHI0031, "Protocol errors, SW-DP only") plus what this target needs:
+ *
+ *  - A WAIT/FAULT/junk ACK can leave the DP in a deferred state: sticky
+ *    errors set, or a pending AP transaction that makes it defer or fault
+ *    every later access. Only an ABORT write clears that state — but an
+ *    ABORT sent immediately after the bad ACK gets no response at all.
+ *  - The DP re-arms with an IDCODE read (ADIv5: "request a read of the
+ *    IDCODE register to ensure the Debug Port is responsive"). After the
+ *    IDCODE read the DP accepts the ABORT again.
+ *
+ * So the recovery for any non-OK ACK is: (line reset if the ACK was junk)
+ * back off, IDCODE read, ABORT write, then retry the original access.
  * Returns 0 on success, negative on failure. */
 static int swd_xfer(int is_ap, int is_read, uint8_t addr4, uint32_t wdata,
                     uint32_t *rdata, int *perr)
@@ -184,27 +200,33 @@ static int swd_xfer(int is_ap, int is_read, uint8_t addr4, uint32_t wdata,
     for (int attempt = 0; attempt < 20; attempt++) {
         uint32_t v = 0;
         int ack = swd_once(is_ap, is_read, addr4, wdata, &v, perr);
-        if (getenv("RPI_STLINK_TRACE"))
-            fprintf(stderr, "swd: [%s ap=%d a=%02x w=%08x] ack=%d v=%08x perr=%d\n",
-                    is_read ? "rd" : "wr", is_ap, addr4, wdata, ack, v,
-                    perr ? *perr : 0);
         if (ack == ACK_OK) {
             if (rdata) *rdata = v;
             return 0;
         }
-        if (ack == ACK_WAIT || ack == ACK_FAULT) {
-            /* Clear sticky errors / flush the posted-write state with a
-             * complete ABORT transaction, then retry. */
-            int e; uint32_t d;
-            int aack = swd_once(0, 0, DP_ABORT, ABORT_CLEAR_STICKY, &d, &e);
-            if (getenv("RPI_STLINK_TRACE"))
-                fprintf(stderr, "swd:   [abort] ack=%d\n", aack);
-            delay_ns(50000);
-            continue;
+
+        if (ack != ACK_WAIT && ack != ACK_FAULT) {
+            /* junk ACK (0/7): line desynced or DP not responding —
+             * resync the SWD state machine first */
+            line_reset();
+            delay_ns(2000000);
+        } else {
+            delay_ns(1000000);
         }
-        /* ack==0/7: line dead or desynced — recover with a line reset */
-        line_reset();
-        delay_ns(20000);
+
+        /* re-arm the DP, then clear sticky errors / pending AP state */
+        {
+            uint32_t id;
+            int e = 0;
+            swd_once(0, 1, DP_IDCODE, 0, &id, &e);
+        }
+        delay_ns(200000);
+        {
+            uint32_t d;
+            int e = 0;
+            swd_once(0, 0, DP_ABORT, ABORT_CLEAR_STICKY, &d, &e);
+        }
+        delay_ns(200000);
     }
     return -1;
 }
@@ -245,7 +267,20 @@ int swd_ap_read(uint8_t apsel, uint8_t addr, uint32_t *val)
     uint32_t sel = ((uint32_t)apsel << 24) | (addr & 0xF0);
     if (swd_xfer(0, 0, DP_SELECT, sel, &d, &e)) return -1;
     swd_posted_sync();   /* let the (posted) SELECT write apply */
-    return swd_xfer(1, 1, addr, 0, val, &e) ? -1 : (e ? -2 : 0);
+    /*
+     * ALL AP reads are posted on this target (verified on the wire): the
+     * data phase of the read transaction carries the PREVIOUS result and
+     * this read's value lands in DP RDBUFF once the access completes — an
+     * IDR read returns a stale data phase while the real IDR appears only
+     * in RDBUFF. Flush with a RDBUFF read so callers get the completed
+     * value; this is what real ST-Link firmware does internally (ARM
+     * IHI0031 / forum answer ka16363). A RDBUFF read after an AP *read*
+     * is the safe pattern — the hard hang applies only to RDBUFF reads
+     * while an AP *write* is in flight (swd_ap_write settles those via
+     * its posted-write barrier).
+     */
+    if (swd_xfer(1, 1, addr, 0, &d, &e)) return -1;
+    return swd_dp_read(DP_RDBUFF, val);
 }
 
 int swd_ap_write(uint8_t apsel, uint8_t addr, uint32_t val)
@@ -261,10 +296,19 @@ int swd_ap_write(uint8_t apsel, uint8_t addr, uint32_t val)
 uint32_t swd_dpidr(void) { return g_dpidr; }
 
 /* Power up the debug/system domains and clear sticky errors (OpenOCD
- * dap_dp_init equivalent). Returns 0 on success. */
+ * dap_dp_init equivalent). Returns 0 on success.
+ *
+ * If the domains are already up, CTRL/STAT is left untouched: writing
+ * the power-up bits has been observed to wedge this target's SWD port
+ * (the DP answers WAIT and then stops responding until re-armed). */
 static int dp_power_up(void)
 {
     uint32_t v;
+    if (swd_dp_read(DP_CTRL_STAT, &v) == 0 &&
+        (v & (CST_CDBGPWRUPACK|CST_CSYSPWRUPACK)) ==
+        (CST_CDBGPWRUPACK|CST_CSYSPWRUPACK))
+        return 0;   /* already powered — do not touch CTRL/STAT */
+
     if (swd_dp_write(DP_CTRL_STAT,
             CST_CDBGPWRUPREQ|CST_CSYSPWRUPREQ|CST_SSTICKYERR|CST_SSTICKYORUN))
         return -1;
@@ -319,6 +363,7 @@ int swd_set_freq(int khz)
 int swd_init(int swdio, int swclk, int rst)
 {
     g_swdio = swdio; g_swclk = swclk; g_rst = rst;
+    swd_trace = getenv("RPI_STLINK_TRACE") ? 1 : 0;
 
     g_h = lgGpiochipOpen(0);
     if (g_h < 0) {

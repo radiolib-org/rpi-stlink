@@ -50,12 +50,12 @@ exec openocd \
 	-f "$CFG" \
 	"$@" \
 	-c "init" \
-	-c "echo --- CPUID (0xE000ED00) ---" \
+	-c 'echo "--- CPUID (0xE000ED00) ---"' \
 	-c "mdw 0xE000ED00 1" \
-	-c "echo --- DBGMCU_IDCODE (0xE0042000): device ID / revision ---" \
+	-c 'echo "--- DBGMCU_IDCODE (0xE0042000): device ID / revision ---"' \
 	-c "mdw 0xE0042000 1" \
-	-c "echo --- Flash vector table (0x08000000): initial SP, reset vector ---" \
+	-c 'echo "--- Flash vector table (0x08000000): initial SP, reset vector ---"' \
 	-c "mdw 0x08000000 4" \
-	-c "echo --- SRAM (0x20000000) ---" \
+	-c 'echo "--- SRAM (0x20000000) ---"' \
 	-c "mdw 0x20000000 4" \
 	-c "shutdown"
