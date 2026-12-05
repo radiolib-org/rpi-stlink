@@ -1,7 +1,7 @@
 #!/bin/bash
 #
-# Read identification data and memory from the STM32WL (RadioHAT WioE5
-# card) through the rpi-stlink emulator.
+# Read identification data and memory from an STM32 
+# through the rpi-stlink emulator.
 #
 # Prerequisites:
 #   * openocd in PATH (with st-link TCP backend support)
@@ -9,10 +9,10 @@
 #   * the WioE5 card powered and wired (SWDIO=24, SWCLK=25, nRST=18)
 #
 # Usage:
-#   ./example/read-stm32wl.sh [extra openocd args...]
+#   ./example/read.sh [extra openocd args...]
 #
 # Extra args are passed through to openocd, e.g.:
-#   ./example/read-stm32wl.sh -d2        (debug logging)
+#   ./example/read.sh -d2        (debug logging)
 #
 # Note: `init` halts the core; the target is left halted when the script
 # finishes. Reset or power-cycle the card to run its firmware again.
@@ -43,8 +43,6 @@ then re-run this script.
 EOF
 	exit 1
 fi
-
-echo "== Reading from the STM32WL via rpi-stlink =="
 
 exec openocd \
 	-f "$CFG" \
