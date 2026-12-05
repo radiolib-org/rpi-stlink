@@ -16,7 +16,7 @@ The SWD link is bit-banged over GPIO using [lgpio](https://github.com/joan2937/l
 * `build` - build output, gitignored
 * `src` - source files
 * `scripts` - build scripts
-* `example` - OpenOCD config + demo script for the WioE5 card
+* `example` - OpenOCD config + demo script
 
 ## Usage
 
@@ -34,7 +34,7 @@ Point OpenOCD at it:
     transport select swd
     source [find target/stm32wlx.cfg] # or whatever target you have
 
-A ready-made config for the WioE5 card lives in `example/openocd.cfg`; the
+A ready-made config lives in `example/openocd.cfg`; the
 helper script `example/read.sh` runs it and reads the CPUID, the
 DBGMCU device ID, the flash vector table and SRAM:
 
@@ -45,6 +45,7 @@ Set `RPI_STLINK_TRACE=1` in the environment for verbose per-transaction logging.
 
 ## Known limitations
 
+* Target voltage will always read as 3.3V due to lack of built-in ADC on Raspberry Pi
 * SWD transport only; JTAG is not implemented.
 * Bit-banging through lgpio tops out at a few hundred kHz.
 * One client may use the adapter at a time.

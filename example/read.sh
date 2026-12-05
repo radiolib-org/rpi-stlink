@@ -6,7 +6,7 @@
 # Prerequisites:
 #   * openocd in PATH (with st-link TCP backend support)
 #   * the rpi-stlink emulator running:  ./build/rpi-stlink
-#   * the WioE5 card powered and wired (SWDIO=24, SWCLK=25, nRST=18)
+#   * an STM32 powered and wired (SWDIO=24, SWCLK=25, nRST=18)
 #
 # Usage:
 #   ./example/read.sh [extra openocd args...]
