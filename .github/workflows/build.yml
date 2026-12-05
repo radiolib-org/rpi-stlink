@@ -22,7 +22,7 @@ jobs:
             toolchain: gcc-aarch64-linux-gnu
             prefix: aarch64-linux-gnu-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install cross toolchain
         run: |
@@ -54,7 +54,7 @@ jobs:
         run: file build/rpi-stlink
 
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: rpi-stlink-${{ matrix.arch }}
           path: build/rpi-stlink
