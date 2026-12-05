@@ -1,0 +1,61 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          # Raspberry Pi OS 32-bit (Pi 1/2/3, Pi 4/5 in 32-bit mode)
+          - arch: armhf
+            toolchain: gcc-arm-linux-gnueabihf
+            prefix: arm-linux-gnueabihf-
+          # Raspberry Pi OS 64-bit (Pi 3/4/5)
+          - arch: aarch64
+            toolchain: gcc-aarch64-linux-gnu
+            prefix: aarch64-linux-gnu-
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.toolchain }}
+
+      - name: Build liblgpio for target
+        run: |
+          git clone --depth 1 https://github.com/joan2937/lg
+          # CC= must be passed explicitly: lgpio's Makefile uses `CC ?=`,
+          # which never fires because GNU make has a built-in `CC = cc`.
+          make -C lg lib CROSS_COMPILE=${{ matrix.prefix }} CC=${{ matrix.prefix }}gcc
+          mkdir -p lgpio-sysroot/include lgpio-sysroot/lib
+          cp lg/lgpio.h lgpio-sysroot/include/
+          cp lg/liblgpio.so* lgpio-sysroot/lib/
+
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=${{ matrix.prefix }}gcc \
+            -DCMAKE_C_FLAGS="-I$PWD/lgpio-sysroot/include" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$PWD/lgpio-sysroot/lib"
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Check output architecture
+        run: file build/rpi-stlink
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpi-stlink-${{ matrix.arch }}
+          path: build/rpi-stlink
+          if-no-files-found: error
